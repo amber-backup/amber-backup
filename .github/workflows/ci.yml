@@ -19,27 +19,24 @@ on:
 permissions:
   contents: read
 
-env:
-  ACTIONS_RUNNER_FORCE_ACTIONS_NODE_VERSION: node24
-
 jobs:
   server-client:
     name: Server + client
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.13.1'
           cache: npm
       - run: npm ci
       - name: Server types
         run: npx tsc --noEmit -p tsconfig.json
         working-directory: server
       - name: Server tests
-        run: npx jest --ci
+        run: npm test -- --ci
         working-directory: server
       - name: Server build
         run: npm run build --workspace server
@@ -59,10 +56,10 @@ jobs:
       run:
         working-directory: agent
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: agent/go.mod
           cache-dependency-path: agent/go.sum
@@ -98,10 +95,10 @@ jobs:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: cli/go.mod
           cache-dependency-path: cli/go.mod
@@ -112,12 +109,12 @@ jobs:
     name: PowerShell scripts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '26.12.1'
+          node-version: '26.13.1'
           cache: npm
       - run: npm ci --workspace @amber/server --include-workspace-root
       # The served installers and the agent's embedded scripts must parse; the
@@ -155,13 +152,13 @@ jobs:
             context: ./agent
             dockerfile: ./agent/Dockerfile
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       # amd64 only: arm64 is the same Dockerfile under QEMU and doubles the
       # build time; the release workflow builds both.
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}

@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 
 # Pinned to a patch release so a rebuild never silently picks up an older,
-# vulnerable Node (floor: 26.12.1, the CVE-2026-111497 Brotli fix).
-ARG NODE_IMAGE=node:26.12.1-alpine
+# vulnerable Node (the 26.x LTS line; floor: 26.12.1, the CVE-2026-111497 Brotli fix).
+ARG NODE_IMAGE=node:26.13.1-alpine
 # Same for Go, which builds the agent binaries and the bundled restic
 # (floor: 1.27.3, the latest stdlib security fixes).
-ARG GO_IMAGE=golang:1.27.3-alpine
+ARG GO_IMAGE=golang:1.27.4-alpine
 
 # --- Stage 1: build client (Vite) ---
 FROM ${NODE_IMAGE} AS client-build
@@ -58,11 +58,12 @@ RUN for t in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do \
 # --- Stage 5: build restic from source ---
 # restic's release binaries keep the Go stdlib and module versions of their
 # release day and age into known CVEs, so the bundled restic is built from the
-# release source with GO_IMAGE and the affected modules raised to fixed versions.
+# release source with GO_IMAGE (and, when a release lags, its affected modules
+# raised to fixed versions with `go get` before `go mod verify`).
 # Keep in sync with the restic-build stage of agent/Dockerfile.
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS restic-build
 # Pinned restic version bundled in the image.
-ARG RESTIC_VERSION=0.19.1
+ARG RESTIC_VERSION=0.20.0
 WORKDIR /src
 RUN wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic-${RESTIC_VERSION}.tar.gz" \
   && wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS" \
@@ -71,14 +72,10 @@ RUN wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSIO
   && grep " restic-${RESTIC_VERSION}.tar.gz\$" SHA256SUMS | sha256sum -c - \
   && tar -xzf "restic-${RESTIC_VERSION}.tar.gz" --strip-components=1 \
   && rm -f "restic-${RESTIC_VERSION}.tar.gz" SHA256SUMS
-# Lowest versions that fix the known CVEs in restic 0.19.1's dependencies
-# (x/crypto 0.57.0 is the floor x/net 0.60.0 requires); go.sum is checked
-# against the Go checksum database while they are downloaded.
-RUN go get golang.org/x/crypto@v0.57.0 golang.org/x/net@v0.60.0 \
-      google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.18.7 \
-      go.opentelemetry.io/otel/sdk@v1.45.0 \
-  && go mod tidy \
-  && go mod verify
+# restic 0.20.0 already ships the module versions the 0.19.1 build had to raise
+# (x/crypto, x/net, grpc, klauspost/compress, otel/sdk); pinning those again
+# would downgrade them. Only verify the module cache against go.sum.
+RUN go mod verify
 # Every agent platform: the image's own restic is picked from these by
 # TARGETARCH, and agent hosts download theirs via GET /api/agents/restic/<target>
 # (Windows agents always run this bundled build).

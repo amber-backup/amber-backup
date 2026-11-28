@@ -12,7 +12,7 @@ import {
   verifyAuthenticationResponse,
   type RegistrationResponseJSON,
   type AuthenticationResponseJSON,
-  type AuthenticatorTransportFuture,
+  type AuthenticatorTransport,
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/server';
@@ -87,10 +87,10 @@ export class PasskeysService {
     }
   }
 
-  private parseTransports(value: unknown): AuthenticatorTransportFuture[] {
+  private parseTransports(value: unknown): AuthenticatorTransport[] {
     const arr =
       typeof value === 'string' ? JSON.parse(value) : (value ?? []);
-    return arr as AuthenticatorTransportFuture[];
+    return arr as AuthenticatorTransport[];
   }
 
   // --- Registration (authenticated user) ------------------------------------

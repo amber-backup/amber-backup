@@ -10,3 +10,4 @@ design-concept
 agent/bin
 .cache
 tmp
+**/*.tsbuildinfo

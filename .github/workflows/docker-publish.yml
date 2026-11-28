@@ -21,11 +21,6 @@ on:
         description: 'Git ref (tag/branch/SHA) to build'
         required: false
 
-# Force node-based actions (docker/*) onto Node 24 instead of the deprecated
-# Node 20 runtime they still declare.
-env:
-  ACTIONS_RUNNER_FORCE_ACTIONS_NODE_VERSION: node24
-
 jobs:
   tests:
     name: Tests
@@ -53,25 +48,25 @@ jobs:
     name: ${{ matrix.name }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USER }}
           password: ${{ secrets.DOCKER_SECRET }}
 
       - name: Derive image tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ secrets.DOCKER_USER }}/${{ matrix.image }}
           tags: |
@@ -83,7 +78,7 @@ jobs:
             type=sha,prefix=exp-sha-,enable=${{ github.ref_type != 'tag' }}
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}

@@ -2,7 +2,7 @@
 
 # Pinned to a patch release so a rebuild never silently picks up an older,
 # vulnerable Go stdlib (floor: 1.27.3, the latest stdlib security fixes).
-ARG GO_IMAGE=golang:1.27.3-alpine
+ARG GO_IMAGE=golang:1.27.4-alpine
 
 # --- Build the static Go agent ---
 # Runs on the build host's native arch and cross-compiles to the target,
@@ -21,10 +21,11 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-s -w" -o
 # --- Build restic from source ---
 # restic's release binaries keep the Go stdlib and module versions of their
 # release day and age into known CVEs, so the bundled restic is built from the
-# release source with GO_IMAGE and the affected modules raised to fixed versions.
+# release source with GO_IMAGE (and, when a release lags, its affected modules
+# raised to fixed versions with `go get` before `go mod verify`).
 # Keep in sync with the restic-build stage of the server's Dockerfile.
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS restic-build
-ARG RESTIC_VERSION=0.19.1
+ARG RESTIC_VERSION=0.20.0
 WORKDIR /src
 RUN wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic-${RESTIC_VERSION}.tar.gz" \
   && wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS" \
@@ -32,11 +33,10 @@ RUN wget -q "https://github.com/restic/restic/releases/download/v${RESTIC_VERSIO
   && grep " restic-${RESTIC_VERSION}.tar.gz\$" SHA256SUMS | sha256sum -c - \
   && tar -xzf "restic-${RESTIC_VERSION}.tar.gz" --strip-components=1 \
   && rm -f "restic-${RESTIC_VERSION}.tar.gz" SHA256SUMS
-RUN go get golang.org/x/crypto@v0.57.0 golang.org/x/net@v0.60.0 \
-      google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.18.7 \
-      go.opentelemetry.io/otel/sdk@v1.45.0 \
-  && go mod tidy \
-  && go mod verify
+# restic 0.20.0 already ships the module versions the 0.19.1 build had to raise
+# (x/crypto, x/net, grpc, klauspost/compress, otel/sdk); pinning those again
+# would downgrade them. Only verify the module cache against go.sum.
+RUN go mod verify
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \

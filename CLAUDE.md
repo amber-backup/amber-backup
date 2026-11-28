@@ -144,8 +144,9 @@ Key cross-cutting flows to understand before editing:
 - **One timezone for the whole system.** `SettingsService` stores it in
   `app_settings` (key `timezone`, default = the server process zone) and caches
   it so synchronous callers can read it via `getTimezone()`. The schedulers pass
-  it to every `CronJob`, `nextRun()` passes it to `cron-parser`, and the client
-  formats all timestamps in it (`core/timezone.ts`, loaded from
+  it to every `CronJob`, `nextRun()` passes it to `nextCronRun()`
+  (`common/cron.ts`, `cron`'s `CronTime`), and the client formats all
+  timestamps in it (`core/timezone.ts`, loaded from
   `GET /settings/app` with the session). Settings never imports jobs/reports —
   the schedulers subscribe via `onTimezoneChange()` and re-sync themselves.
 

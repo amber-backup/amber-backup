@@ -1,11 +1,7 @@
 import * as path from 'path';
 import { promises as fs } from 'fs';
-import {
-  FileMigrationProvider,
-  Kysely,
-  Migrator,
-  PostgresDialect,
-} from 'kysely';
+import { Kysely, PostgresDialect } from 'kysely';
+import { FileMigrationProvider, Migrator } from 'kysely/migration';
 import { loadConfig } from '../config/configuration';
 import { Database } from './database.types';
 import { createPool, waitForDatabase } from './pool';
