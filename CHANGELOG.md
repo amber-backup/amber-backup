@@ -1,3 +1,10 @@
+## [1.43.2](https://github.com/amber-backup/amber-backup/compare/v1.43.1...v1.43.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* **deps:** update all dependencies ([4a10745](https://github.com/amber-backup/amber-backup/commit/4a107450ee2501472aa1303ecc6f0ebdddfe26c4))
+
 ## [1.43.1](https://github.com/amber-backup/amber-backup/compare/v1.43.0...v1.43.1) (2026-11-15)
 
 
