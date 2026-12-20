@@ -36,7 +36,8 @@ WORKDIR /build
 COPY package.json package-lock.json* ./
 COPY server/package.json ./server/
 COPY client/package.json ./client/
-RUN npm ci --omit=dev --workspace @amber/server
+RUN npm ci --omit=dev --workspace @amber/server \
+  && mkdir -p server/node_modules
 
 # --- Stage 4: build agent binaries (every target, served to hosts) ---
 # Cross-compiles on the build host's native arch so a single image can serve
@@ -113,10 +114,16 @@ ENV RESTIC_CACHE_DIR=/data/cache
 ENV RESTORE_TMP_DIR=/data/restore-tmp
 ENV CLI_SCRIPT_DIR=/app/cli-install
 
-# Server runtime + compiled output + node_modules
+# Server runtime + compiled output + node_modules. npm puts a server
+# dependency under server/node_modules when the root already holds another
+# version of it (or of one of its dependencies); dist/node_modules keeps
+# those ahead of the root ones, as server/node_modules is for server/dist.
 COPY --from=server-deps /build/node_modules ./node_modules
+COPY --from=server-deps /build/server/node_modules ./dist/node_modules
 COPY --from=server-build /build/server/dist ./dist
 COPY --from=server-build /build/server/package.json ./package.json
+# Fail the build, not the container, when a server dependency is missing.
+RUN node -e "const fs=require('fs');const deps=Object.keys(require('./package.json').dependencies);const miss=deps.filter(d=>!['dist/node_modules','node_modules'].some(r=>fs.existsSync(r+'/'+d+'/package.json')));if(miss.length){console.error('missing server dependencies: '+miss.join(', '));process.exit(1)}"
 # Client assets served by the server
 COPY --from=client-build /build/client/dist ./client
 # Precompiled agent binaries and restic builds served to agent hosts via
