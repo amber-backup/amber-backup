@@ -1,3 +1,10 @@
+## [1.43.4](https://github.com/amber-backup/amber-backup/compare/v1.43.3...v1.43.4) (2026-12-20)
+
+
+### Bug Fixes
+
+* **docker:** ship server dependencies npm nests under server/node_modules ([214a122](https://github.com/amber-backup/amber-backup/commit/214a122a49b812a3f6da16b77e140dd931432394))
+
 ## [1.43.3](https://github.com/amber-backup/amber-backup/compare/v1.43.2...v1.43.3) (2026-12-20)
 
 
