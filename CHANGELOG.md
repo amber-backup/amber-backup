@@ -1,3 +1,11 @@
+## [1.43.3](https://github.com/amber-backup/amber-backup/compare/v1.43.2...v1.43.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** update dependencies ([8ddbda1](https://github.com/amber-backup/amber-backup/commit/8ddbda1fe3d79bc9aca89a985b6af224852f6cff))
+* report unreachable repositories and failed runs readably ([bc521e6](https://github.com/amber-backup/amber-backup/commit/bc521e6c4769db4a5ba2de168b349fe5cde66f18))
+
 ## [1.43.2](https://github.com/amber-backup/amber-backup/compare/v1.43.1...v1.43.2) (2026-11-28)
 
 
