@@ -104,6 +104,41 @@ exit 1`})
 	}
 }
 
+// A backend that cannot be reached is named as such, without the old-restic hint.
+func TestEnsureInitializedUnreachableBackend(t *testing.T) {
+	r, calls := scriptedRestic(t, map[string]string{"cat": `echo 'Stat(<config/>) returned error, retrying after 1.3s: Head "http://u:***@192.0.2.4:8000/x/config": dial tcp 192.0.2.4:8000: i/o timeout' >&2
+echo 'Fatal: unable to open config file: Head "http://u:***@192.0.2.4:8000/x/config": dial tcp 192.0.2.4:8000: i/o timeout' >&2
+echo 'Is there a repository at the following location?' >&2
+exit 1`})
+	err := r.ensureInitialized(context.Background(), &Task{Repository: "rest:http://192.0.2.4:8000/x/"}, nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "cannot reach the repository server 192.0.2.4:8000 (i/o timeout)") {
+		t.Fatalf("want an unreachable-server error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "older than 0.17") {
+		t.Fatalf("old-restic hint on a network error: %v", err)
+	}
+	if hasCall(calls(), "init") {
+		t.Fatalf("init ran on an unreachable backend: %v", calls())
+	}
+}
+
+func TestUnreachableBackend(t *testing.T) {
+	for _, tc := range []struct{ in, addr, reason string }{
+		{`Head "http://x/config": dial tcp 192.0.2.4:8000: i/o timeout`, "192.0.2.4:8000", "i/o timeout"},
+		{`Get "http://x/": dial tcp 192.0.2.9:9000: connect: connection refused`, "192.0.2.9:9000", "connection refused"},
+		{`dial tcp [2001:db8::1]:8000: connect: no route to host`, "[2001:db8::1]:8000", "no route to host"},
+		{`Get "https://s3.example.com/": dial tcp: lookup s3.example.com on 192.0.2.53:53: no such host`, "s3.example.com", "no such host"},
+	} {
+		addr, reason, ok := unreachableBackend(tc.in)
+		if !ok || addr != tc.addr || reason != tc.reason {
+			t.Errorf("unreachableBackend(%q) = %q, %q, %v; want %q, %q", tc.in, addr, reason, ok, tc.addr, tc.reason)
+		}
+	}
+	if _, _, ok := unreachableBackend("Fatal: wrong password or no key found"); ok {
+		t.Error("a wrong password is not a network error")
+	}
+}
+
 func TestEnsureInitializedReportsInitFailure(t *testing.T) {
 	r, _ := scriptedRestic(t, map[string]string{"cat": missingRepo, "init": `echo 'Fatal: create repository at /x failed: permission denied' >&2
 exit 1`})

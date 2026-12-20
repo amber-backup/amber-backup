@@ -314,6 +314,12 @@ func (r *resticRunner) ensureInitialized(ctx context.Context, t *Task, appendLog
 	case code == 0:
 		return nil
 	case code != resticExitNoRepository:
+		// An unreachable backend is the common case on a remote target; say
+		// so first instead of burying it under restic's retry chatter.
+		if addr, reason, ok := unreachableBackend(failure); ok {
+			return fmt.Errorf("cannot reach the repository server %s (%s): check the network or VPN between "+
+				"this host and the target. restic: %s", addr, reason, failure)
+		}
 		err := resticError("opening the repository (restic cat config)", code, nil, failure)
 		// restic before 0.17 has no exit code for a missing repository, so a
 		// new one is never created automatically with it.
@@ -338,6 +344,23 @@ func (r *resticRunner) ensureInitialized(ctx context.Context, t *Task, appendLog
 		return nil
 	}
 	return resticError("restic init", code, err, failure)
+}
+
+var (
+	dialErrRE   = regexp.MustCompile(`(?m)dial (?:tcp|udp)[46]? ([^\s:]+(?::\d+)?|\[[^\]]+\](?::\d+)?): (?:connect: )?([^"(]+?)(?:\s*\(|"|$)`)
+	lookupErrRE = regexp.MustCompile(`lookup ([^\s:]+)(?: on [^\s]+)?: (no such host|server misbehaving|i/o timeout)`)
+)
+
+// unreachableBackend recognises restic failing to connect to its backend
+// (rest, s3, sftp, …) and returns the address and the network error.
+func unreachableBackend(failure string) (addr, reason string, ok bool) {
+	if m := dialErrRE.FindStringSubmatch(failure); m != nil {
+		return m[1], strings.TrimSpace(m[2]), true
+	}
+	if m := lookupErrRE.FindStringSubmatch(failure); m != nil {
+		return m[1], m[2], true
+	}
+	return "", "", false
 }
 
 var repoUserinfoRE = regexp.MustCompile(`://[^/@\s]*@`)

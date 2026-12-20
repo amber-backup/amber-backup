@@ -5,7 +5,6 @@ import { loadConfig } from '../config/configuration';
 import { RequestUser } from '../common/auth/request-user';
 import { uniqueSlug } from '../common/slug';
 import {
-  CheckInfo,
   JobNotifyConfig,
   NotificationChannel,
 } from '../database/database.types';
@@ -14,6 +13,7 @@ import {
   getChannel,
   splitChannelConfig,
 } from './channel-registry';
+import { buildCheckMessage, buildJobRunMessage } from './run-messages';
 import { CreateChannelDto, UpdateChannelDto } from './dto/channel.dto';
 
 export type PublicChannel = Omit<NotificationChannel, 'secret_id'>;
@@ -160,6 +160,7 @@ export class NotificationsService {
     const run = await this.db
       .selectFrom('job_runs')
       .innerJoin('backup_jobs', 'backup_jobs.id', 'job_runs.job_id')
+      .leftJoin('agents', 'agents.id', 'job_runs.agent_id')
       .select([
         'job_runs.kind',
         'job_runs.check_info',
@@ -171,6 +172,7 @@ export class NotificationsService {
         'job_runs.finished_at',
         'backup_jobs.name as job_name',
         'backup_jobs.notify',
+        'agents.name as agent_name',
       ])
       .where('job_runs.id', '=', jobRunId)
       .executeTakeFirst();
@@ -193,16 +195,17 @@ export class NotificationsService {
 
     const message =
       run.kind === 'check'
-        ? this.buildCheckMessage(run.status, run.job_name, run.check_info, run.error, run.started_at, run.finished_at)
-        : this.buildMessage(
-            run.status,
-            run.job_name,
-            run.snapshot_id,
-            run.error,
-            run.started_at,
-            run.finished_at,
-            run.attempt,
-          );
+        ? buildCheckMessage(run.status, run.job_name, run.check_info, run.error, run.started_at, run.finished_at)
+        : buildJobRunMessage({
+            status: run.status,
+            jobName: run.job_name,
+            agentName: run.agent_name,
+            snapshotId: run.snapshot_id,
+            error: run.error,
+            startedAt: run.started_at,
+            finishedAt: run.finished_at,
+            attempt: run.attempt,
+          });
 
     await Promise.all(
       channels.map((c) =>
@@ -271,94 +274,6 @@ export class NotificationsService {
     if (!channel.secret_id) return {};
     const raw = await this.secrets.reveal(channel.secret_id);
     return JSON.parse(raw) as Record<string, string>;
-  }
-
-  private buildMessage(
-    status: 'success' | 'failed',
-    jobName: string,
-    snapshotId: string | null,
-    error: string | null,
-    startedAt: Date | null,
-    finishedAt: Date | null,
-    attempt = 1,
-  ): NotificationMessage {
-    const ok = status === 'success';
-    const meta: { label: string; value: string }[] = [
-      { label: 'Job', value: jobName },
-      { label: 'Status', value: ok ? 'Success' : 'Failed' },
-    ];
-    if (startedAt && finishedAt) {
-      const secs = Math.max(
-        0,
-        Math.round((new Date(finishedAt).getTime() - new Date(startedAt).getTime()) / 1000),
-      );
-      meta.push({ label: 'Duration', value: `${secs}s` });
-    }
-    if (ok && snapshotId) {
-      meta.push({ label: 'Snapshot', value: snapshotId.slice(0, 8) });
-    }
-    // A retried backup says how many attempts it took (or were spent in vain).
-    if (attempt > 1) meta.push({ label: 'Attempts', value: String(attempt) });
-    if (!ok && error) meta.push({ label: 'Error', value: error });
-    return {
-      status,
-      title: `${ok ? '✅' : '❌'} Backup ${ok ? 'succeeded' : 'failed'}: ${jobName}`,
-      body: meta.map((m) => `${m.label}: ${m.value}`).join('\n'),
-      jobName,
-      url: `${loadConfig().publicBaseUrl.replace(/\/$/, '')}/#/jobs`,
-      meta,
-    };
-  }
-
-  /** Message for a finished integrity check; damage is called out as such. */
-  private buildCheckMessage(
-    status: 'success' | 'failed',
-    jobName: string,
-    checkInfo: unknown,
-    error: string | null,
-    startedAt: Date | null,
-    finishedAt: Date | null,
-  ): NotificationMessage {
-    const info = (
-      typeof checkInfo === 'string' ? JSON.parse(checkInfo) : checkInfo
-    ) as CheckInfo | null;
-    const ok = status === 'success';
-    const damaged = !ok && !!info?.damaged;
-    const levelLabel =
-      info?.level === 'full'
-        ? 'Full (all data read)'
-        : info?.level === 'rotating'
-          ? `Rotating (data part ${info.part}/${info.parts})`
-          : 'Quick (structure only)';
-    const meta: { label: string; value: string }[] = [
-      { label: 'Job', value: jobName },
-      {
-        label: 'Result',
-        value: ok ? 'No errors found' : damaged ? 'Repository damaged' : 'Check could not complete',
-      },
-      { label: 'Level', value: levelLabel },
-    ];
-    if (startedAt && finishedAt) {
-      const secs = Math.max(
-        0,
-        Math.round((new Date(finishedAt).getTime() - new Date(startedAt).getTime()) / 1000),
-      );
-      meta.push({ label: 'Duration', value: `${secs}s` });
-    }
-    if (!ok && error) meta.push({ label: 'Error', value: error });
-    const title = ok
-      ? `✅ Integrity check passed: ${jobName}`
-      : damaged
-        ? `🚨 Repository damaged: ${jobName}`
-        : `❌ Integrity check failed: ${jobName}`;
-    return {
-      status,
-      title,
-      body: meta.map((m) => `${m.label}: ${m.value}`).join('\n'),
-      jobName,
-      url: `${loadConfig().publicBaseUrl.replace(/\/$/, '')}/#/snapshots`,
-      meta,
-    };
   }
 
   /** Removes a deleted channel id from every job's notify config. */

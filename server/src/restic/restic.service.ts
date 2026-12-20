@@ -90,6 +90,44 @@ export function repositoryMissingMessage(repository: string): string {
   return `Repository not found at ${repository} — is the target mounted and reachable? Amber does not re-create a repository that already held backups.`;
 }
 
+const DIAL_ERROR =
+  /dial (?:tcp|udp)[46]? ([^\s:]+(?::\d+)?|\[[^\]]+\](?::\d+)?): (?:connect: )?([^"(\n]+?)(?:\s*\(|"|$)/m;
+const LOOKUP_ERROR = /lookup ([^\s:]+)(?: on \S+)?: (no such host|server misbehaving|i\/o timeout)/;
+
+/**
+ * Recognises restic failing to connect to its backend (rest, s3, sftp, …)
+ * and returns the address and the network error. Mirrors the agent's
+ * `unreachableBackend`.
+ */
+export function unreachableBackend(
+  stderr: string,
+): { address: string; reason: string } | null {
+  const dial = DIAL_ERROR.exec(stderr);
+  if (dial) return { address: dial[1], reason: dial[2].trim() };
+  const lookup = LOOKUP_ERROR.exec(stderr);
+  if (lookup) return { address: lookup[1], reason: lookup[2] };
+  return null;
+}
+
+/**
+ * Describes a failed `restic cat config`. An unreachable backend is named as
+ * such, with restic's fatal line rather than its whole retry log.
+ */
+export function describeOpenFailure(code: number, stderr: string): string {
+  const text = stderr.trim();
+  const net = unreachableBackend(text);
+  if (net) {
+    const fatal =
+      text
+        .split('\n')
+        .filter((l) => l.startsWith('Fatal:'))
+        .join(' ')
+        .replace(/^Fatal:\s*/, '') || text.split('\n').pop();
+    return `cannot reach the repository server ${net.address} (${net.reason}): check the network or VPN between this host and the target. restic: ${fatal}`;
+  }
+  return `restic cat config failed (exit ${code}): ${text || 'no output'}`;
+}
+
 interface RunOutcome {
   code: number;
   stdout: string;
@@ -270,7 +308,9 @@ export class ResticService {
       return {
         ok: false,
         initialized: false,
-        message: cat.stderr.trim() || `restic cat config exited ${cat.code}`,
+        message: unreachableBackend(cat.stderr)
+          ? describeOpenFailure(cat.code, cat.stderr)
+          : cat.stderr.trim() || `restic cat config exited ${cat.code}`,
       };
     }
     const init = await this.run(ctx, ['init', '--json']);
@@ -307,9 +347,7 @@ export class ResticService {
     });
     if (cat.code === 0) return { initialized: false };
     if (cat.code !== RESTIC_EXIT_REPO_NOT_FOUND) {
-      throw new Error(
-        `restic cat config failed (exit ${cat.code}): ${cat.stderr.trim() || 'no output'}`,
-      );
+      throw new Error(describeOpenFailure(cat.code, cat.stderr));
     }
     if (opts.repoInitialized === true) {
       throw new Error(repositoryMissingMessage(ctx.repository));

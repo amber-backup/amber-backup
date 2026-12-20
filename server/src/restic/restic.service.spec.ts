@@ -1,4 +1,4 @@
-import { ResticService, scrubSecretsInText } from './restic.service';
+import { ResticService, scrubSecretsInText, unreachableBackend } from './restic.service';
 import { ResticContext } from './restic.types';
 
 describe('ResticService read-only commands', () => {
@@ -117,5 +117,20 @@ describe('scrubSecretsInText', () => {
     const line = 'a https://u1:p1@h1 b https://u2:p2@h2';
     const out = scrubSecretsInText(line);
     expect(out).not.toMatch(/p1|p2|u1|u2/);
+  });
+});
+
+describe('unreachableBackend', () => {
+  it.each([
+    ['Head "http://x/config": dial tcp 192.0.2.4:8000: i/o timeout', '192.0.2.4:8000', 'i/o timeout'],
+    ['Get "http://x/": dial tcp 192.0.2.9:9000: connect: connection refused', '192.0.2.9:9000', 'connection refused'],
+    ['dial tcp [2001:db8::1]:8000: connect: no route to host', '[2001:db8::1]:8000', 'no route to host'],
+    ['dial tcp: lookup s3.example.com on 192.0.2.53:53: no such host', 's3.example.com', 'no such host'],
+  ])('recognises %s', (stderr, address, reason) => {
+    expect(unreachableBackend(stderr)).toEqual({ address, reason });
+  });
+
+  it('ignores errors that are not about the network', () => {
+    expect(unreachableBackend('Fatal: wrong password or no key found')).toBeNull();
   });
 });

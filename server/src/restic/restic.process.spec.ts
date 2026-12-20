@@ -141,6 +141,22 @@ touch "${'$'}{0%/*}/init-ran"; exit 0
       await expect(fs.access(path.join(dir, 'init-ran'))).rejects.toThrow();
     });
 
+    it('names an unreachable backend instead of dumping the retry log', async () => {
+      const service = await fakeRestic(`
+if [ "$1" = "cat" ]; then
+  echo 'Stat(<config/>) returned error, retrying after 1.3s: Head "http://u:***@192.0.2.4:8000/x/config": dial tcp 192.0.2.4:8000: i/o timeout' >&2
+  echo 'Fatal: unable to open config file: Head "http://u:***@192.0.2.4:8000/x/config": dial tcp 192.0.2.4:8000: i/o timeout' >&2
+  exit 1
+fi
+touch "${'$'}{0%/*}/init-ran"; exit 0
+`);
+      const err = await service.ensureInitialized(ctx).catch((e: Error) => e);
+      expect((err as Error).message).toBe(
+        'cannot reach the repository server 192.0.2.4:8000 (i/o timeout): check the network or VPN between this host and the target. restic: unable to open config file: Head "http://***:***@192.0.2.4:8000/x/config": dial tcp 192.0.2.4:8000: i/o timeout',
+      );
+      await expect(fs.access(path.join(dir, 'init-ran'))).rejects.toThrow();
+    });
+
     it('does nothing for an existing repository', async () => {
       const service = await fakeRestic(`
 if [ "$1" = "cat" ]; then exit 0; fi

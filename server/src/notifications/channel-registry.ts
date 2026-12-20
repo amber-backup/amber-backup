@@ -46,6 +46,11 @@ export interface NotificationMessage {
    * `foot` is an optional emphasised totals row.
    */
   table?: { head: string[]; rows: string[][]; foot?: string[] };
+  /**
+   * Full error text of a failed run. Rich channels (email, Teams) show it as
+   * a block of its own; plain channels get it through `body`.
+   */
+  error?: string;
 }
 
 export interface ChannelDefinition {
@@ -104,6 +109,21 @@ function escapeHtml(s: string): string {
  */
 function slackEscape(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Collapses whitespace and cuts `s` to `max` characters for preview lines. */
+function previewText(s: string, max = 220): string {
+  const flat = s.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/**
+ * The line mail clients show next to the subject. Without it they take the
+ * first text of the HTML part, and some cut it out of the markup itself —
+ * leaving inline CSS as the "preview" of a failed backup.
+ */
+export function emailPreview(message: NotificationMessage): string {
+  return previewText(message.error ?? message.body);
 }
 
 /**
@@ -175,16 +195,30 @@ export function renderEmailHtml(message: NotificationMessage): string {
       `<thead><tr>${head}</tr></thead><tbody>${rows}${foot}</tbody></table>`;
   }
 
+  const errorBlock = message.error
+    ? `<div style="margin:16px 0 4px;font-size:13px;font-weight:600;color:#71717a;">Error</div>` +
+      `<div style="padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.6;color:#7f1d1d;white-space:pre-wrap;word-break:break-word;">${escapeHtml(
+        message.error,
+      )}</div>`
+    : '';
+
   // When there's no structured data, render the plain-text body verbatim.
   const bodyBlock =
-    !metaBlock && !tableBlock
+    !metaBlock && !tableBlock && !errorBlock
       ? `<div style="margin-top:12px;font-size:14px;line-height:1.7;color:#3f3f46;white-space:pre-wrap;">${escapeHtml(
           message.body,
         )}</div>`
       : '';
 
   return (
-    `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5;">` +
+    `<!doctype html><html><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>${escapeHtml(message.title)}</title></head>` +
+    `<body style="margin:0;padding:0;background:#f4f4f5;">` +
+    // Hidden preheader: the preview line clients show in the message list.
+    `<div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#f4f4f5;">${escapeHtml(
+      emailPreview(message),
+    )}</div>` +
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:24px 12px;">` +
     `<tr><td align="center">` +
     `<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e4e4e7;border-radius:14px;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">` +
@@ -198,6 +232,7 @@ export function renderEmailHtml(message: NotificationMessage): string {
       message.title,
     )}</h1>` +
     metaBlock +
+    errorBlock +
     tableBlock +
     bodyBlock +
     `<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:26px;">` +
@@ -282,8 +317,19 @@ export function renderTeamsCard(message: NotificationMessage): unknown {
     });
   }
 
+  if (message.error) {
+    body.push({
+      type: 'TextBlock',
+      text: message.error,
+      wrap: true,
+      fontType: 'Monospace',
+      color: 'Attention',
+      spacing: 'Medium',
+    });
+  }
+
   // Without structured data the plain-text body is all we have.
-  if (!message.meta?.length && !message.table) {
+  if (!message.meta?.length && !message.table && !message.error) {
     body.push({ type: 'TextBlock', text: message.body, wrap: true });
   }
 
