@@ -56,15 +56,14 @@ export class ReportSchedulerService implements OnModuleInit {
   private register(reportId: string, cronExpr: string): void {
     const name = this.cronName(reportId);
     try {
-      const job = new CronJob(
-        cronExpr,
-        () => {
+      const job = CronJob.from({
+        cronTime: cronExpr,
+        onTick: () => {
           void this.trigger(reportId);
         },
-        null,
-        false,
-        this.settings.getTimezone(),
-      );
+        start: false,
+        timeZone: this.settings.getTimezone(),
+      });
       this.registry.addCronJob(name, job as unknown as CronJob);
       job.start();
     } catch (e) {

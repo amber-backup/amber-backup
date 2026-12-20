@@ -2,10 +2,10 @@
 
 # Pinned to a patch release so a rebuild never silently picks up an older,
 # vulnerable Node (the 26.x LTS line; floor: 26.12.1, the CVE-2026-111497 Brotli fix).
-ARG NODE_IMAGE=node:26.13.1-alpine
+ARG NODE_IMAGE=node:26.15.1-alpine
 # Same for Go, which builds the agent binaries and the bundled restic
 # (floor: 1.27.3, the latest stdlib security fixes).
-ARG GO_IMAGE=golang:1.27.4-alpine
+ARG GO_IMAGE=golang:1.27.5-alpine
 
 # --- Stage 1: build client (Vite) ---
 FROM ${NODE_IMAGE} AS client-build

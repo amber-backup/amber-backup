@@ -2,7 +2,7 @@
 
 # Pinned to a patch release so a rebuild never silently picks up an older,
 # vulnerable Go stdlib (floor: 1.27.3, the latest stdlib security fixes).
-ARG GO_IMAGE=golang:1.27.4-alpine
+ARG GO_IMAGE=golang:1.27.5-alpine
 
 # --- Build the static Go agent ---
 # Runs on the build host's native arch and cross-compiles to the target,
@@ -43,7 +43,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       go build -trimpath -ldflags="-s -w" -o /restic ./cmd/restic
 
 # --- Runtime with pinned restic ---
-FROM alpine:3.24
+FROM alpine:3.25
 # openssh-client provides ssh, which restic's sftp backend shells out to for
 # SFTP jobs dispatched to this agent.
 RUN apk add --no-cache ca-certificates openssh-client

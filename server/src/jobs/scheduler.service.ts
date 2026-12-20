@@ -91,15 +91,14 @@ export class SchedulerService implements OnModuleInit {
     onTick: () => Promise<void>,
   ): void {
     try {
-      const job = new CronJob(
-        cronExpr,
-        () => {
+      const job = CronJob.from({
+        cronTime: cronExpr,
+        onTick: () => {
           void onTick();
         },
-        null,
-        false,
-        this.settings.getTimezone(),
-      );
+        start: false,
+        timeZone: this.settings.getTimezone(),
+      });
       this.registry.addCronJob(name, job as unknown as CronJob);
       job.start();
     } catch (e) {
