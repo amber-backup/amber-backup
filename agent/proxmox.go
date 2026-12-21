@@ -120,13 +120,41 @@ type pveRuntime struct {
 	mu      sync.Mutex
 	info    *ProxmoxAgentInfo
 	infoAt  time.Time
+	// When reading the node last failed while no info was known yet; a retry
+	// waits pveInfoRetry (each poll asks).
+	failedAt time.Time
 	// Guests this agent currently holds a lock / snapshot on.
 	busy map[int]bool
 }
 
+// pveInfoTTL is how long the announced node info is reused (it goes into
+// every poll); pveInfoRetry how long a node that could not be read yet waits
+// before the next try.
+const (
+	pveInfoTTL   = 5 * time.Minute
+	pveInfoRetry = time.Minute
+)
+
+// proxmoxDisabled reports AMBER_PROXMOX=off (or 0/false/no): an agent on a
+// PVE node that should back up host files only, without joining the cluster.
+func proxmoxDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AMBER_PROXMOX"))) {
+	case "off", "0", "false", "no", "disabled":
+		return true
+	}
+	return false
+}
+
 // newProxmoxRuntime picks the backend: the mock when AMBER_PROXMOX_MOCK names
-// a directory, the real one on a PVE node, else none.
+// a directory, the real one on a PVE node, else none (also with
+// AMBER_PROXMOX=off). A node that can't be read yet — the agent started
+// before pve-cluster mounted /etc/pve — keeps its runtime: agentInfo tries
+// again, and the agent announces Proxmox support once it succeeds.
 func newProxmoxRuntime() *pveRuntime {
+	if proxmoxDisabled() {
+		log.Printf("Proxmox VE support disabled (AMBER_PROXMOX=%s)", os.Getenv("AMBER_PROXMOX"))
+		return nil
+	}
 	var b pveBackend
 	if dir := os.Getenv("AMBER_PROXMOX_MOCK"); dir != "" {
 		b = newMockPve(dir)
@@ -140,28 +168,44 @@ func newProxmoxRuntime() *pveRuntime {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := rt.agentInfo(ctx); err != nil {
-		log.Printf("Proxmox VE (%s) not usable: %v", b.Name(), err)
-		return nil
+		log.Printf("Proxmox VE (%s) not readable yet, retrying: %v", b.Name(), err)
 	}
-	log.Printf("Proxmox VE support enabled (%s)", b.Name())
 	return rt
 }
 
-// agentInfo is cached for five minutes (it goes into every poll).
+// ready reports whether the node has been read at least once: only then does
+// the agent announce the proxmox capability.
+func (rt *pveRuntime) ready() bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.info != nil
+}
+
+// agentInfo is cached for pveInfoTTL. A failed refresh keeps the last known
+// info; before the first success it is retried at most every pveInfoRetry.
 func (rt *pveRuntime) agentInfo(ctx context.Context) (*ProxmoxAgentInfo, error) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if rt.info != nil && time.Since(rt.infoAt) < 5*time.Minute {
+	if rt.info != nil && time.Since(rt.infoAt) < pveInfoTTL {
 		return rt.info, nil
+	}
+	if rt.info == nil && !rt.failedAt.IsZero() && time.Since(rt.failedAt) < pveInfoRetry {
+		return nil, errors.New("Proxmox VE not readable yet")
 	}
 	info, err := rt.backend.Info(ctx)
 	if err != nil {
 		if rt.info != nil {
 			return rt.info, nil
 		}
+		rt.failedAt = time.Now()
 		return nil, err
 	}
-	rt.info, rt.infoAt = info, time.Now()
+	if rt.info == nil {
+		log.Printf("Proxmox VE support enabled (%s, node %s)", rt.backend.Name(), info.Node)
+	} else if rt.info.ClusterID != info.ClusterID {
+		log.Printf("Proxmox VE cluster CA changed (cluster id %.12s… → %.12s…)", rt.info.ClusterID, info.ClusterID)
+	}
+	rt.info, rt.infoAt, rt.failedAt = info, time.Now(), time.Time{}
 	return info, nil
 }
 

@@ -84,7 +84,8 @@ func (p *realPve) Info(ctx context.Context) (*ProxmoxAgentInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	info := &ProxmoxAgentInfo{ClusterID: hex.EncodeToString(sum[:]), Node: pveNodeName(), PveVersion: ver}
+	info := &ProxmoxAgentInfo{ClusterID: hex.EncodeToString(sum[:]), CAKeyID: caKeyID(ca),
+		Node: pveNodeName(), PveVersion: ver}
 	if data, err := os.ReadFile(filepath.Join(pveEtc, "corosync.conf")); err == nil {
 		if n := corosyncClusterName(string(data)); n != "" {
 			info.ClusterName = &n

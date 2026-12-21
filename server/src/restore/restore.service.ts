@@ -20,6 +20,7 @@ import { RestoreRunnerService } from './restore-runner.service';
 import { CreateRestoreDto } from './dto/restore.dto';
 import { ProxmoxRestoreSpecDto } from '../proxmox/dto/proxmox.dto';
 import { ProxmoxInventory } from '../proxmox/proxmox.contract';
+import { announcesClusterSql } from '../proxmox/cluster-identity';
 
 @Injectable()
 export class RestoreService {
@@ -91,7 +92,7 @@ export class RestoreService {
       assertProxmoxRestoreSpec(spec, dto.includedPaths);
       const cluster = await this.db
         .selectFrom('proxmox_clusters')
-        .select(['id', 'pve_cluster_id', 'inventory'])
+        .select(['id', 'pve_cluster_id', 'pve_ca_key_id', 'inventory'])
         .where('id', '=', spec.clusterId)
         .executeTakeFirst();
       if (!cluster) throw new BadRequestException('Unknown Proxmox cluster');
@@ -101,7 +102,7 @@ export class RestoreService {
       const agent = await this.db
         .selectFrom('agents')
         .select('id')
-        .where(sql<string>`proxmox_info->>'clusterId'`, '=', cluster.pve_cluster_id)
+        .where(announcesClusterSql(cluster))
         .where(sql<string>`proxmox_info->>'node'`, '=', spec.targetNode)
         .executeTakeFirst();
       if (!agent) {

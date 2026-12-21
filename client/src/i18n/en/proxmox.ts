@@ -33,6 +33,22 @@ export const proxmox = {
     removeConfirm: (name: string) =>
       `Remove cluster "${name}" from Amber? Only possible once its jobs are deleted and no agent runs on its nodes anymore (otherwise it registers itself again). Snapshots in the repositories are kept.`,
     removed: 'Cluster removed',
+    orphanTitle: 'No agent announces this cluster any more.',
+    orphanText:
+      'If its nodes now show up as another cluster — for example after Proxmox VE re-issued its root CA on an upgrade — merge that one into this cluster. This cluster keeps its name, slug, jobs and snapshots.',
+    merge: 'Merge duplicate…',
+    mergeTitle: (name: string) => `Merge a duplicate into "${name}"`,
+    mergeDuplicate: 'Duplicate cluster',
+    mergeHelp:
+      'Its nodes, agents and primary agent move to this cluster; the duplicate is then removed. It must not be backed up by a job of its own.',
+    mergeOption: (name: string, slug: string, agent: string | null) =>
+      `${name} (${slug})${agent ? ` · primary ${agent}` : ''}`,
+    mergeConsequence: (keep: string, dup: string) =>
+      `New snapshots continue under "pve-${keep}"; "${dup}" is removed.`,
+    mergeNone: 'There is no other cluster to merge.',
+    mergeSubmit: 'Merge',
+    merged: (name: string) => `"${name}" merged into this cluster`,
+    mergeFailed: 'Merging failed',
     inventoryError: 'Reading the inventory failed:',
     inventoryAt: (when: string) => `inventory ${when}`,
     inventoryPending: 'Inventory pending — it arrives with the agent’s next poll.',

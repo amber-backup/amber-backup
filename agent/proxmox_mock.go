@@ -247,7 +247,9 @@ func (m *mockPve) Info(ctx context.Context) (*ProxmoxAgentInfo, error) {
 	}
 	sum := sha256.Sum256([]byte("mock-ca:" + s.ClusterName))
 	name := s.ClusterName
-	return &ProxmoxAgentInfo{ClusterID: hex.EncodeToString(sum[:]), ClusterName: &name, Node: m.self(),
+	key := sha256.Sum256([]byte("mock-ca-key:" + s.ClusterName))
+	return &ProxmoxAgentInfo{ClusterID: hex.EncodeToString(sum[:]), CAKeyID: hex.EncodeToString(key[:]),
+		ClusterName: &name, Node: m.self(),
 		PveVersion: "pve-manager/8.2.4/mock (running kernel: mock)"}, nil
 }
 

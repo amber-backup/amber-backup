@@ -122,8 +122,8 @@ function ClusterEditor({
   const t = useT();
   const m = t.proxmox.editor;
   const toast = useToast();
-  // The agents on this cluster's nodes.
-  const choices = candidates.filter((c) => c.info.clusterId === cluster.pve_cluster_id);
+  // The agents on this cluster's nodes (the server matches by CA key or file).
+  const choices = candidates.filter((c) => c.registeredClusterId === cluster.id);
   const [agentId, setAgentId] = useState(cluster.primary_agent_id);
   const chosen = choices.find((c) => c.agentId === agentId);
   const [name, setName] = useState(cluster.name);
@@ -171,6 +171,78 @@ function ClusterEditor({
             onChange={(e) => setName(e.target.value)}
           />
         </Field>
+      </div>
+    </FormModal>
+  );
+}
+
+/**
+ * Merges a duplicate registration into an orphaned cluster (e.g. after PVE
+ * re-issued its root CA and an older agent announced it as a new cluster).
+ */
+function MergeClusterModal({
+  cluster,
+  clusters,
+  onClose,
+  onSaved,
+}: {
+  cluster: ProxmoxCluster;
+  clusters: ProxmoxCluster[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const m = t.proxmox.detail;
+  const toast = useToast();
+  // Same corosync name first: that is what a duplicate registration looks like.
+  const others = clusters
+    .filter((c) => c.id !== cluster.id)
+    .sort(
+      (a, b) =>
+        Number(b.cluster_name === cluster.cluster_name) - Number(a.cluster_name === cluster.cluster_name) ||
+        a.name.localeCompare(b.name),
+    );
+  const [duplicate, setDuplicate] = useState(others[0]?.id ?? '');
+  const chosen = others.find((c) => c.id === duplicate);
+
+  const submit = async () => {
+    if (!chosen) return false;
+    try {
+      await proxmoxApi.merge(cluster.id, chosen.id);
+      toast(m.merged(chosen.name), 'success');
+      onSaved();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : m.mergeFailed, 'error');
+      return false;
+    }
+  };
+
+  return (
+    <FormModal
+      title={m.mergeTitle(cluster.name)}
+      onClose={onClose}
+      onSubmit={submit}
+      confirmLabel={m.mergeSubmit}
+      confirmDisabled={!chosen}
+      danger
+    >
+      <div className="modal-form" style={{ gap: 14 }}>
+        {others.length === 0 ? (
+          <Empty>{m.mergeNone}</Empty>
+        ) : (
+          <>
+            <Field label={m.mergeDuplicate} help={m.mergeHelp}>
+              <select value={duplicate} onChange={(e) => setDuplicate(e.target.value)}>
+                {others.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {m.mergeOption(c.name, c.slug, c.agent_name)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {chosen && <p style={{ fontSize: 13, margin: 0 }}>{m.mergeConsequence(cluster.slug, chosen.slug)}</p>}
+          </>
+        )}
       </div>
     </FormModal>
   );
@@ -273,6 +345,11 @@ export function ProxmoxClusterPage() {
       <ClusterEditor cluster={cluster} candidates={candidates} onClose={close} onSaved={() => reload()} />
     ));
 
+  const merge = () =>
+    open((close) => (
+      <MergeClusterModal cluster={cluster} clusters={clusters} onClose={close} onSaved={() => reload()} />
+    ));
+
   const remove = () =>
     confirmDialog(m.remove, m.removeConfirm(cluster.name), async () => {
       await proxmoxApi.remove(cluster.id);
@@ -307,6 +384,20 @@ export function ProxmoxClusterPage() {
           </>
         }
       />
+      {cluster.agentCount === 0 && (
+        <div className="panel" style={{ borderColor: 'var(--amber)' }}>
+          <div style={{ padding: 14, fontSize: 13, display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 320px' }}>
+              <strong>{m.orphanTitle}</strong> {m.orphanText}
+            </div>
+            {clusters.length > 1 && (
+              <button className="btn btn-ghost" onClick={merge}>
+                {m.merge}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {cluster.inventory_error && (
         <div className="panel" style={{ borderColor: 'var(--red, #c0392b)' }}>
           <div style={{ padding: 14, fontSize: 13 }}>

@@ -37,6 +37,7 @@ const cluster = {
   name: 'Prod',
   slug: 'prod',
   pve_cluster_id: PVE_ID,
+  pve_ca_key_id: null as string | null,
   cluster_name: 'prod',
   primary_agent_id: 'agent-1',
   inventory,

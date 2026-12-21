@@ -72,6 +72,12 @@ import {
   summarize,
 } from './proxmox.logic';
 import { UpdateProxmoxClusterDto } from './dto/proxmox.dto';
+import {
+  PveClusterIdentity,
+  announcesCluster,
+  announcesClusterSql,
+  isUniqueViolation,
+} from './cluster-identity';
 
 /** An inventory older than this is refreshed on a node agent's next poll. */
 const INVENTORY_MAX_AGE_MS = 15 * 60_000;
@@ -154,12 +160,13 @@ export class ProxmoxService {
     const row = await this.clusterQuery().where('c.id', '=', id).executeTakeFirst();
     if (!row) throw new NotFoundException('Proxmox cluster not found');
     const inventory = parseJson<ProxmoxInventory>(row.inventory);
-    const agents = await this.nodeAgents(row.pve_cluster_id);
+    const agents = await this.nodeAgents(row);
     return {
       ...this.toPublic(row as ClusterJoinRow),
       inventory,
       nodes: nodeViews(inventory, agents),
       protection: await this.protection(id, inventory),
+      agentCount: agents.length,
     };
   }
 
@@ -167,8 +174,8 @@ export class ProxmoxService {
    * Registers the PVE cluster a node agent announces, unless Amber knows it
    * already. Clusters are not added by hand: the first node agent to poll
    * creates the row and becomes its primary agent; the other nodes' agents
-   * link up through the same cluster id. Returns the cluster, also when a
-   * concurrent poll of another node created it.
+   * link up through the same cluster id or CA key. Returns the cluster, also
+   * when a concurrent poll of another node created it.
    */
   async registerCluster(agentId: string, info: ProxmoxAgentInfo): Promise<ProxmoxCluster | null> {
     const name = info.clusterName || info.node;
@@ -178,13 +185,15 @@ export class ProxmoxService {
         name,
         slug: await uniqueSlug(this.db, 'proxmox_clusters', name),
         pve_cluster_id: info.clusterId,
+        pve_ca_key_id: info.caKeyId ?? null,
         cluster_name: info.clusterName ?? null,
         primary_agent_id: agentId,
         // The first inventory is read on this very poll.
         inventory_requested_at: new Date(),
         owner_id: null,
       })
-      .onConflict((oc) => oc.column('pve_cluster_id').doNothing())
+      // pve_cluster_id or pve_ca_key_id: another node's poll was faster.
+      .onConflict((oc) => oc.doNothing())
       .returningAll()
       .executeTakeFirst();
     if (created) {
@@ -192,6 +201,57 @@ export class ProxmoxService {
       return created;
     }
     return this.clusterOf(info);
+  }
+
+  /**
+   * Merges `duplicateId` into `id`, for a cluster Amber registered twice (an
+   * older agent hashed the CA file only, and PVE re-issued the CA): `id`
+   * keeps its name, slug — the restic host and cluster tag of its snapshots —
+   * and jobs, and takes over the duplicate's PVE identity, primary agent and
+   * nodes; the duplicate is deleted. `id` must be orphaned (no agent
+   * announces it any more), and the duplicate must have no jobs: their
+   * snapshots carry the duplicate's slug.
+   */
+  async merge(id: string, duplicateId: string): Promise<ProxmoxClusterDetail> {
+    if (id === duplicateId) throw new BadRequestException('A cluster cannot be merged into itself');
+    const keep = await this.getRow(id);
+    const dup = await this.getRow(duplicateId);
+    const [agent] = await this.nodeAgents(keep);
+    if (agent) {
+      throw new ConflictException(
+        `Agent "${agent.name}" still announces cluster "${keep.name}"; only a cluster no agent announces any more can take over another one`,
+      );
+    }
+    const job = await this.jobOfCluster(dup.id);
+    if (job) {
+      throw new ConflictException(
+        `Cluster "${dup.name}" is backed up by job "${job.name}", whose snapshots carry its own slug; move that job to "${keep.name}" or delete it first`,
+      );
+    }
+    await this.db.transaction().execute(async (trx) => {
+      // First, so its pve_cluster_id / pve_ca_key_id are free.
+      await trx.deleteFrom('proxmox_clusters').where('id', '=', dup.id).execute();
+      await trx
+        .updateTable('proxmox_clusters')
+        .set({
+          pve_cluster_id: dup.pve_cluster_id,
+          pve_ca_key_id: dup.pve_ca_key_id,
+          cluster_name: dup.cluster_name,
+          primary_agent_id: dup.primary_agent_id,
+          // The nodes' agents read a fresh inventory on their next poll.
+          inventory_requested_at: new Date(),
+          updated_at: new Date(),
+        })
+        .where('id', '=', keep.id)
+        .execute();
+      await trx
+        .updateTable('backup_jobs')
+        .set({ agent_id: dup.primary_agent_id, updated_at: new Date() })
+        .where('proxmox_cluster_id', '=', keep.id)
+        .execute();
+    });
+    this.logger.log(`Merged Proxmox cluster "${dup.name}" (${dup.slug}) into "${keep.name}" (${keep.slug})`);
+    return this.get(keep.id);
   }
 
   async update(id: string, dto: UpdateProxmoxClusterDto): Promise<ProxmoxClusterDetail> {
@@ -206,7 +266,7 @@ export class ProxmoxService {
     let primaryAgentId: string | undefined;
     if (dto.primaryAgentId !== undefined && dto.primaryAgentId !== cluster.primary_agent_id) {
       const info = await this.agentInfo(dto.primaryAgentId);
-      if (info.clusterId !== cluster.pve_cluster_id) {
+      if (!announcesCluster(info, cluster)) {
         throw new BadRequestException('The agent runs on a node of another PVE cluster');
       }
       primaryAgentId = dto.primaryAgentId;
@@ -265,7 +325,7 @@ export class ProxmoxService {
         `The cluster is still backed up by job "${job.name}"; delete its jobs first`,
       );
     }
-    const [agent] = await this.nodeAgents(cluster.pve_cluster_id);
+    const [agent] = await this.nodeAgents(cluster);
     if (agent) {
       throw new ConflictException(
         `Agent "${agent.name}" still runs on a node of this cluster and would register it again on its next poll; delete the agents of its nodes instead`,
@@ -287,7 +347,7 @@ export class ProxmoxService {
       .where('primary_agent_id', '=', agentId)
       .execute();
     for (const cluster of clusters) {
-      const successor = (await this.nodeAgents(cluster.pve_cluster_id))
+      const successor = (await this.nodeAgents(cluster))
         .filter((a) => a.id !== agentId)
         .sort((a, b) => Number(b.status === 'online') - Number(a.status === 'online'))[0];
       if (successor) {
@@ -325,9 +385,8 @@ export class ProxmoxService {
       .execute();
     const clusters = await this.db
       .selectFrom('proxmox_clusters')
-      .select(['id', 'pve_cluster_id'])
+      .select(['id', 'pve_cluster_id', 'pve_ca_key_id'])
       .execute();
-    const byPveId = new Map(clusters.map((c) => [c.pve_cluster_id, c.id]));
     return agents.flatMap((a) => {
       const info = parseJson<ProxmoxAgentInfo>(a.proxmox_info);
       if (!info) return [];
@@ -337,7 +396,7 @@ export class ProxmoxService {
           agentName: a.name,
           agentStatus: a.status,
           info,
-          registeredClusterId: byPveId.get(info.clusterId) ?? null,
+          registeredClusterId: clusters.find((c) => announcesCluster(info, c))?.id ?? null,
         },
       ];
     });
@@ -360,11 +419,11 @@ export class ProxmoxService {
   }
 
   /** The agents running on the nodes of a cluster (linked by their poll announcement). */
-  async nodeAgents(pveClusterId: string): Promise<NodeAgent[]> {
+  async nodeAgents(cluster: PveClusterIdentity): Promise<NodeAgent[]> {
     const rows = await this.db
       .selectFrom('agents')
       .select(['id', 'name', 'status', 'last_seen_at', 'poll_interval_seconds', 'proxmox_info'])
-      .where(sql<string>`proxmox_info->>'clusterId'`, '=', pveClusterId)
+      .where(announcesClusterSql(cluster))
       .execute();
     return rows.flatMap((r) => {
       const info = parseJson<ProxmoxAgentInfo>(r.proxmox_info);
@@ -440,7 +499,7 @@ export class ProxmoxService {
   async summary(): Promise<ProxmoxSummary> {
     const clusters = await this.db
       .selectFrom('proxmox_clusters')
-      .select(['id', 'name', 'pve_cluster_id', 'inventory'])
+      .select(['id', 'name', 'pve_cluster_id', 'pve_ca_key_id', 'inventory'])
       .orderBy('name', 'asc')
       .execute();
     const out: ProxmoxSummary = {
@@ -471,7 +530,7 @@ export class ProxmoxService {
         }
       }
       const withAgent = new Set(
-        (await this.nodeAgents(cluster.pve_cluster_id)).map((a) => a.info.node),
+        (await this.nodeAgents(cluster)).map((a) => a.info.node),
       );
       const withGuests = new Set(inventory.guests.map((g) => g.node));
       for (const node of inventory.nodes) {
@@ -554,14 +613,71 @@ export class ProxmoxService {
 
   // --- Agent side: poll --------------------------------------------------------------
 
+  /**
+   * The cluster a node agent announces: by its CA key first — then the
+   * cluster follows a CA PVE re-issued with the same key — else by the CA
+   * file's hash, learning the key on the way.
+   */
   private async clusterOf(info: ProxmoxAgentInfo | undefined): Promise<ProxmoxCluster | null> {
     if (!info) return null;
+    if (info.caKeyId) {
+      const byKey = await this.db
+        .selectFrom('proxmox_clusters')
+        .selectAll()
+        .where('pve_ca_key_id', '=', info.caKeyId)
+        .executeTakeFirst();
+      if (byKey) {
+        return byKey.pve_cluster_id === info.clusterId ? byKey : this.followReissuedCa(byKey, info);
+      }
+    }
     const row = await this.db
       .selectFrom('proxmox_clusters')
       .selectAll()
       .where('pve_cluster_id', '=', info.clusterId)
       .executeTakeFirst();
-    return row ?? null;
+    if (!row || !info.caKeyId || row.pve_ca_key_id) return row ?? null;
+    const learned = await this.db
+      .updateTable('proxmox_clusters')
+      .set({ pve_ca_key_id: info.caKeyId })
+      .where('id', '=', row.id)
+      .where('pve_ca_key_id', 'is', null)
+      .returningAll()
+      .executeTakeFirst()
+      .catch((err: unknown) => {
+        // A concurrent poll stored it already.
+        if (isUniqueViolation(err)) return undefined;
+        throw err;
+      });
+    return learned ?? row;
+  }
+
+  /**
+   * PVE re-issued the cluster's root CA with the same key (a new validity,
+   * e.g. on an upgrade): the cluster takes the new file's hash, so agents
+   * that announce only that (older ones) still find it. If another cluster
+   * row holds that hash already — registered twice by such an agent — the
+   * row stays as it is and the agents still match it by key; an admin merges
+   * the two.
+   */
+  private async followReissuedCa(row: ProxmoxCluster, info: ProxmoxAgentInfo): Promise<ProxmoxCluster> {
+    try {
+      const updated = await this.db
+        .updateTable('proxmox_clusters')
+        .set({ pve_cluster_id: info.clusterId, updated_at: new Date() })
+        .where('id', '=', row.id)
+        .returningAll()
+        .executeTakeFirst();
+      this.logger.log(
+        `Proxmox cluster "${row.name}": the root CA was re-issued with the same key (announced by the agent on node ${info.node}); following it`,
+      );
+      return updated ?? row;
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      this.logger.warn(
+        `Proxmox cluster "${row.name}": its re-issued root CA is registered as another cluster too; merge that one into "${row.name}"`,
+      );
+      return row;
+    }
   }
 
   /** Whether this agent may take cluster-wide tasks (primary, or any node while it is offline). */
@@ -623,10 +739,10 @@ export class ProxmoxService {
   ): Promise<void> {
     const cluster = await this.db
       .selectFrom('proxmox_clusters')
-      .select(['id', 'pve_cluster_id'])
+      .select(['id', 'pve_cluster_id', 'pve_ca_key_id'])
       .where('id', '=', clusterId)
       .executeTakeFirst();
-    const agents = cluster ? await this.nodeAgents(cluster.pve_cluster_id) : [];
+    const agents = cluster ? await this.nodeAgents(cluster) : [];
     if (!cluster || !agents.some((a) => a.id === agentId)) {
       throw new NotFoundException('Task not found for this agent');
     }
@@ -739,7 +855,7 @@ export class ProxmoxService {
     const only = run.retry_of_run_id ? await this.failedGuests(run.retry_of_run_id) : undefined;
     const { guests, missing } = selectGuests(inventory!, config, only);
     const nodesWithAgent = new Set(
-      (await this.nodeAgents(cluster.pve_cluster_id)).map((a) => a.info.node),
+      (await this.nodeAgents(cluster)).map((a) => a.info.node),
     );
     const known = missing.length
       ? await this.db
@@ -1029,10 +1145,10 @@ export class ProxmoxService {
       .selectFrom('proxmox_run_items as i')
       .innerJoin('backup_jobs as j', 'j.id', 'i.job_id')
       .innerJoin('proxmox_clusters as c', 'c.id', 'j.proxmox_cluster_id')
-      .select('c.pve_cluster_id')
+      .select(['c.pve_cluster_id', 'c.pve_ca_key_id'])
       .where('i.id', '=', item.id)
       .executeTakeFirst();
-    const agents = cluster ? await this.nodeAgents(cluster.pve_cluster_id) : [];
+    const agents = cluster ? await this.nodeAgents(cluster) : [];
     if (!agents.some((a) => a.info.node === movedTo)) {
       await this.finishItem(item.id, 'failed', {
         error: `The guest moved to node ${movedTo}, which has no Amber agent`,
@@ -1472,7 +1588,7 @@ export class ProxmoxService {
       .selectFrom('proxmox_run_items as i')
       .innerJoin('backup_jobs as j', 'j.id', 'i.job_id')
       .innerJoin('proxmox_clusters as c', 'c.id', 'j.proxmox_cluster_id')
-      .select(['i.id', 'i.run_id', 'i.node', 'i.queued_at', 'c.pve_cluster_id'])
+      .select(['i.id', 'i.run_id', 'i.node', 'i.queued_at', 'c.pve_cluster_id', 'c.pve_ca_key_id'])
       .where('i.status', '=', 'queued')
       .execute();
     const agentsOf = new Map<string, NodeAgent[]>();
@@ -1480,7 +1596,7 @@ export class ProxmoxService {
     for (const item of queued) {
       let agents = agentsOf.get(item.pve_cluster_id);
       if (!agents) {
-        agents = await this.nodeAgents(item.pve_cluster_id);
+        agents = await this.nodeAgents(item);
         agentsOf.set(item.pve_cluster_id, agents);
       }
       const agent = agents.find((a) => a.info.node === item.node);
@@ -1610,11 +1726,11 @@ export class ProxmoxService {
   async restoreAgent(spec: ProxmoxRestoreSpec): Promise<string> {
     const cluster = await this.db
       .selectFrom('proxmox_clusters')
-      .select(['id', 'pve_cluster_id'])
+      .select(['id', 'pve_cluster_id', 'pve_ca_key_id'])
       .where('id', '=', spec.clusterId)
       .executeTakeFirst();
     if (!cluster) throw new BadRequestException('Unknown Proxmox cluster');
-    const agent = (await this.nodeAgents(cluster.pve_cluster_id)).find(
+    const agent = (await this.nodeAgents(cluster)).find(
       (a) => a.info.node === spec.targetNode,
     );
     if (!agent) throw new BadRequestException(`No Amber agent runs on node ${spec.targetNode}`);

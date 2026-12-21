@@ -446,6 +446,8 @@ export type ProxmoxVzdumpMode = 'snapshot' | 'suspend' | 'stop';
 
 export interface ProxmoxAgentInfo {
   clusterId: string;
+  /** sha256 of the root CA's public key; survives a re-issue of the CA. */
+  caKeyId?: string;
   clusterName: string | null;
   node: string;
   pveVersion: string;
@@ -574,6 +576,7 @@ export interface ProxmoxCluster {
   name: string;
   slug: string;
   pve_cluster_id: string;
+  pve_ca_key_id: string | null;
   cluster_name: string | null;
   primary_agent_id: string;
   agent_name: string | null;
@@ -607,6 +610,8 @@ export interface ProxmoxClusterDetail extends ProxmoxCluster {
   inventory: ProxmoxInventory | null;
   nodes: ProxmoxNodeView[];
   protection: ProxmoxGuestProtection[];
+  /** How many agents announce this cluster; 0 = orphaned. */
+  agentCount: number;
 }
 
 export interface ProxmoxCandidate {
@@ -682,6 +687,9 @@ export const proxmoxApi = {
   update: (idOrSlug: string, body: { name?: string; primaryAgentId?: string }) =>
     api.patch<ProxmoxClusterDetail>(`/proxmox/clusters/${idOrSlug}`, body),
   remove: (idOrSlug: string) => api.del(`/proxmox/clusters/${idOrSlug}`),
+  /** Merges the duplicate into idOrSlug, which keeps its slug, jobs and snapshots. */
+  merge: (idOrSlug: string, duplicate: string) =>
+    api.post<ProxmoxClusterDetail>(`/proxmox/clusters/${idOrSlug}/merge`, { duplicate }),
   refresh: (idOrSlug: string) => api.post<{ requestedAt: string }>(`/proxmox/clusters/${idOrSlug}/refresh`),
   candidates: () => api.get<ProxmoxCandidate[]>('/proxmox/candidates'),
   summary: () => api.get<ProxmoxSummary>('/proxmox/summary'),

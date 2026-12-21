@@ -15,10 +15,24 @@ Shared types: `server/src/proxmox/proxmox.contract.ts` (mirrored by
 
 **Cluster identity and nodes.** A node agent announces `PollDto.proxmox`
 (`ProxmoxAgentInfo`): `clusterId` = sha256 of `/etc/pve/pve-root-ca.pem`
-(shared by all nodes of a cluster, stable — unlike the daily-rotated authkey),
-corosync `clusterName`, `node`, `pveVersion`. Stored on `agents.proxmox_info`.
+(shared by all nodes of a cluster — unlike the daily-rotated authkey — but it
+changes when PVE re-issues the CA, e.g. with a new validity on an upgrade),
+`caKeyId` = sha256 of that CA's public key (DER SubjectPublicKeyInfo; survives
+a re-issue with the same key; older agents don't send it), corosync
+`clusterName`, `node`, `pveVersion`. Stored on `agents.proxmox_info`.
 There is no node table: a cluster's node agents are the agents whose
-`proxmox_info.clusterId` equals `proxmox_clusters.pve_cluster_id`. Creating a
+`proxmox_info.caKeyId` equals `proxmox_clusters.pve_ca_key_id` or whose
+`proxmox_info.clusterId` equals `proxmox_clusters.pve_cluster_id`
+(`cluster-identity.ts`). A poll finds its cluster by key first; when the file
+hash differs, the row follows it (re-issued CA). A cluster found by file hash
+learns the key (migration 030). A cluster registered twice by older agents is
+fixed with `POST /proxmox/clusters/:id/merge {duplicate}`: the orphaned row
+keeps its slug (restic host, cluster tag), name and jobs and takes over the
+duplicate's identity and primary agent; the duplicate must have no jobs.
+An agent detects PVE on start and, if `/etc/pve` isn't readable yet (started
+before `pve-cluster`), retries every minute; it announces the `proxmox`
+capability only once it read the node. `AMBER_PROXMOX=off` turns Proxmox
+support off on a PVE node whose agent should back up host files only. Creating a
 cluster is automatic: the first poll of an agent that announces an unknown
 cluster id creates the `proxmox_clusters` row (named after the corosync
 cluster, or the node for a standalone one; `owner_id` null, migration 029),

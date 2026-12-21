@@ -295,16 +295,18 @@ func (a *agent) poll() (PollResponse, string, error) {
 	req := PollRequest{
 		ResticVersion: resticVersion(a.runner.binary),
 		AgentVersion:  agentVersion,
-		Capabilities:  a.capabilities(),
 		// Lets the server fail runs this agent no longer knows (restarted,
 		// lost poll answer).
 		RunningTaskIDs: a.runningTaskIDs(),
 	}
 	if a.proxmox != nil {
+		// Before the capabilities: a node read for the first time announces
+		// proxmox in this very poll.
 		ctx, cancel := context.WithTimeout(a.context(), 30*time.Second)
 		req.Proxmox, _ = a.proxmox.agentInfo(ctx)
 		cancel()
 	}
+	req.Capabilities = a.capabilities()
 	var resp PollResponse
 	if err := a.post("/api/agents/me/poll", a.state.AgentKey, req, &resp); err != nil {
 		return PollResponse{}, req.ResticVersion, err
@@ -318,7 +320,7 @@ func (a *agent) capabilities() []string {
 	if a.hyperv != nil {
 		caps = append(caps, "hyperv")
 	}
-	if a.proxmox != nil {
+	if a.proxmox != nil && a.proxmox.ready() {
 		caps = append(caps, "proxmox")
 	}
 	return caps

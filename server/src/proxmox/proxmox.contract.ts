@@ -33,10 +33,17 @@ export type ProxmoxVzdumpMode = 'snapshot' | 'suspend' | 'stop';
 /** What an agent on a PVE node announces in every poll (`PollDto.proxmox`). */
 export interface ProxmoxAgentInfo {
   /**
-   * Stable id of the cluster (or standalone node): sha256 hex of
-   * /etc/pve/pve-root-ca.pem, which every node of a cluster shares.
+   * Id of the cluster (or standalone node): sha256 hex of
+   * /etc/pve/pve-root-ca.pem, which every node of a cluster shares. Changes
+   * when PVE re-issues the CA, e.g. with a new validity on an upgrade.
    */
   clusterId: string;
+  /**
+   * sha256 hex of the root CA's public key (DER SubjectPublicKeyInfo): the
+   * same across a re-issue with the same key. Clusters are matched by it
+   * first. Absent from older agents.
+   */
+  caKeyId?: string;
   /** corosync cluster name; null on a standalone node. */
   clusterName: string | null;
   /** This node's PVE node name. */
@@ -305,6 +312,7 @@ export interface PublicProxmoxCluster {
   name: string;
   slug: string;
   pve_cluster_id: string;
+  pve_ca_key_id: string | null;
   cluster_name: string | null;
   /** Agent that reads the inventory and runs retention/checks/stats. */
   primary_agent_id: string;
@@ -340,6 +348,8 @@ export interface ProxmoxClusterDetail extends PublicProxmoxCluster {
   inventory: ProxmoxInventory | null;
   nodes: ProxmoxNodeView[];
   protection: ProxmoxGuestProtection[];
+  /** How many agents announce this cluster; 0 = orphaned (see `merge`). */
+  agentCount: number;
 }
 
 /** An agent on a PVE node, for "add cluster" (GET /proxmox/candidates). */

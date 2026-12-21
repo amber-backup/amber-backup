@@ -58,12 +58,30 @@ export class UpdateProxmoxClusterDto {
   primaryAgentId?: string;
 }
 
+export class MergeProxmoxClusterDto {
+  @ApiProperty({
+    description:
+      'Id or slug of the duplicate cluster to merge into this one (it is deleted; this cluster keeps its slug and jobs)',
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  duplicate!: string;
+}
+
 // --- Poll announcement -------------------------------------------------------------
 
 export class ProxmoxAgentInfoDto {
   @ApiProperty({ description: 'sha256 hex of /etc/pve/pve-root-ca.pem' })
   @Matches(PVE_CLUSTER_ID_RE)
   clusterId!: string;
+
+  @ApiPropertyOptional({
+    description: "sha256 hex of the root CA's public key; survives a re-issue of the CA",
+  })
+  @IsOptional()
+  @Matches(PVE_CLUSTER_ID_RE)
+  caKeyId?: string;
 
   @ApiPropertyOptional({ nullable: true, description: 'corosync cluster name; null when standalone' })
   @IsOptional()

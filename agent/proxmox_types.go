@@ -6,7 +6,12 @@ package main
 // ProxmoxAgentInfo is announced in every poll (PollRequest.Proxmox).
 type ProxmoxAgentInfo struct {
 	// sha256 hex of /etc/pve/pve-root-ca.pem — shared by every node of a cluster.
-	ClusterID   string  `json:"clusterId"`
+	// Changes when PVE re-issues the CA (e.g. a new validity on an upgrade).
+	ClusterID string `json:"clusterId"`
+	// sha256 hex of the root CA's public key (DER SubjectPublicKeyInfo): the
+	// same across a re-issue with the same key, so the server links the
+	// cluster by it first. Empty when the CA can't be parsed.
+	CAKeyID     string  `json:"caKeyId,omitempty"`
 	ClusterName *string `json:"clusterName"`
 	Node        string  `json:"node"`
 	PveVersion  string  `json:"pveVersion"`

@@ -263,8 +263,13 @@ not yet run against a real PVE host**; the agent marks every such point with
 `// ASSUMPTION(pve):` (grep it before the first real-host test).
 
 - An agent runs on **every** PVE node and announces `PollDto.proxmox`
-  (cluster id = sha256 of `/etc/pve/pve-root-ca.pem`, node name). A
-  `proxmox_clusters` row links all agents with that cluster id; its **primary
+  (cluster id = sha256 of `/etc/pve/pve-root-ca.pem`, `caKeyId` = sha256 of
+  the CA's public key, node name). PVE may re-issue the CA with the same key,
+  which changes only the cluster id: a `proxmox_clusters` row links agents by
+  `pve_ca_key_id` or `pve_cluster_id` (`proxmox/cluster-identity.ts`, migration
+  `030`) and follows a re-issued CA; duplicates left by older agents are fixed
+  with `POST /proxmox/clusters/:id/merge`. The agent retries PVE detection
+  until `/etc/pve` is readable; `AMBER_PROXMOX=off` disables it. Its **primary
   agent** reads the inventory, runs the per-run retention task and is
   `backup_jobs.agent_id` (so checks/stats work unchanged). Clusters are never
   added by hand: the first poll of an agent announcing an unknown cluster id

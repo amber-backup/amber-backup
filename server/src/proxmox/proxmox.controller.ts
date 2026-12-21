@@ -15,7 +15,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/auth/request-user';
 import { SlugResolverService } from '../common/slug-resolver.service';
 import { ProxmoxService } from './proxmox.service';
-import { UpdateProxmoxClusterDto } from './dto/proxmox.dto';
+import { MergeProxmoxClusterDto, UpdateProxmoxClusterDto } from './dto/proxmox.dto';
 
 /**
  * Proxmox VE clusters. Like Hyper-V hosts, an admin concern: they decide which
@@ -69,6 +69,18 @@ export class ProxmoxController {
   })
   async remove(@Param('idOrSlug') idOrSlug: string): Promise<void> {
     await this.proxmox.remove(await this.slugs.resolve('proxmox_clusters', idOrSlug));
+  }
+
+  @Post('clusters/:idOrSlug/merge')
+  @ApiOperation({
+    summary:
+      'Merge a duplicate registration into a cluster no agent announces any more (e.g. after PVE re-issued its root CA); the cluster keeps its slug, jobs and snapshots',
+  })
+  async merge(@Param('idOrSlug') idOrSlug: string, @Body() dto: MergeProxmoxClusterDto) {
+    return this.proxmox.merge(
+      await this.slugs.resolve('proxmox_clusters', idOrSlug),
+      await this.slugs.resolve('proxmox_clusters', dto.duplicate),
+    );
   }
 
   @Post('clusters/:idOrSlug/refresh')

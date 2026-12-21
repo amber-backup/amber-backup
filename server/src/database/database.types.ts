@@ -410,14 +410,23 @@ export interface HypervCredential {
 
 /**
  * A Proxmox VE cluster (a standalone node is a one-node cluster). Its node
- * agents are the agents whose `proxmox_info.clusterId` equals `pve_cluster_id`.
+ * agents are the agents whose `proxmox_info.caKeyId` equals `pve_ca_key_id`
+ * or whose `proxmox_info.clusterId` equals `pve_cluster_id`.
  */
 export interface ProxmoxClustersTable {
   id: Generated<string>;
   name: string;
   slug: string;
-  /** sha256 of /etc/pve/pve-root-ca.pem, as the node agents announce it. */
+  /**
+   * sha256 of /etc/pve/pve-root-ca.pem, as the node agents announce it.
+   * Follows the file when PVE re-issues the CA (see `pve_ca_key_id`).
+   */
   pve_cluster_id: string;
+  /**
+   * sha256 of the root CA's public key (migration 030): survives a re-issue
+   * of the CA with the same key. Null until an agent announcing it polls.
+   */
+  pve_ca_key_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** corosync cluster name; null for a standalone node. */
   cluster_name: string | null;
   /** Reads the inventory, runs retention; agent_id of the cluster's jobs. */

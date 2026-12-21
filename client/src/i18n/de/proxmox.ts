@@ -35,6 +35,22 @@ export const proxmox: ProxmoxMessages = {
     removeConfirm: (name: string) =>
       `Cluster „${name}“ aus Amber entfernen? Das geht erst, wenn seine Jobs gelöscht sind und auf seinen Nodes kein Agent mehr läuft (sonst registriert er sich erneut). Die Snapshots in den Repositories bleiben erhalten.`,
     removed: 'Cluster entfernt',
+    orphanTitle: 'Kein Agent meldet diesen Cluster mehr.',
+    orphanText:
+      'Erscheinen seine Nodes jetzt als anderer Cluster, etwa weil Proxmox VE bei einem Upgrade seine Root-CA neu ausgestellt hat, führen Sie diesen hier mit ihm zusammen. Dieser Cluster behält Namen, Slug, Jobs und Snapshots.',
+    merge: 'Duplikat zusammenführen…',
+    mergeTitle: (name: string) => `Duplikat in „${name}“ zusammenführen`,
+    mergeDuplicate: 'Doppelter Cluster',
+    mergeHelp:
+      'Seine Nodes, Agents und sein Primary-Agent gehen auf diesen Cluster über, danach wird das Duplikat entfernt. Es darf von keinem eigenen Job gesichert werden.',
+    mergeOption: (name: string, slug: string, agent: string | null) =>
+      `${name} (${slug})${agent ? ` · Primary ${agent}` : ''}`,
+    mergeConsequence: (keep: string, dup: string) =>
+      `Neue Snapshots laufen weiter unter „pve-${keep}“, „${dup}“ wird entfernt.`,
+    mergeNone: 'Es gibt keinen anderen Cluster zum Zusammenführen.',
+    mergeSubmit: 'Zusammenführen',
+    merged: (name: string) => `„${name}“ mit diesem Cluster zusammengeführt`,
+    mergeFailed: 'Zusammenführen fehlgeschlagen',
     inventoryError: 'Das Inventar konnte nicht gelesen werden:',
     inventoryAt: (when: string) => `Inventar ${when}`,
     inventoryPending: 'Inventar ausstehend — es kommt mit dem nächsten Poll des Agents.',
