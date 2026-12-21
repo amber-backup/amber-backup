@@ -1,3 +1,10 @@
+# [1.44.0](https://github.com/amber-backup/amber-backup/compare/v1.43.4...v1.44.0) (2026-12-21)
+
+
+### Features
+
+* **proxmox:** keep a cluster's identity when PVE re-issues its root CA ([ba94c9a](https://github.com/amber-backup/amber-backup/commit/ba94c9a70f1b48243b3bbc325c2743ef830efd1a))
+
 ## [1.43.4](https://github.com/amber-backup/amber-backup/compare/v1.43.3...v1.43.4) (2026-12-20)
 
 
